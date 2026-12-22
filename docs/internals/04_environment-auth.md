@@ -162,8 +162,11 @@ included; see [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/Workspa
 
 Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
 identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never
-grant access to sibling files, with one exception: the URL of an HTML page opened from a workspace
-also serves the files that page loads (styles, scripts, images, media, fonts and other pages) from
-the page's own folder and the folders below it. It serves no hidden file, and no file that a link
-in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
-issued URL remains valid until it expires even if the session or grant is revoked.
+grant access to sibling files, with one exception: the URL of an HTML page, in a workspace or outside
+one, also serves the files that page loads (styles, scripts, images, media, fonts and other pages)
+from the page's own folder and the folders below it. It serves no hidden file, and no file that a
+link in that folder points to outside it. Outside the workspace that folder is pinned by identity,
+and the page gets only itself when the folder is a filesystem root, a mount point, the home
+directory or an ancestor of it, or when a workspace link led to the page. Because `filesystem:read`
+is checked only at mint time, an issued URL remains valid until it expires even if the session or
+grant is revoked.

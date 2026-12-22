@@ -213,7 +213,7 @@ File links point to the file on the environment's machine, so moving or deleting
 
 ## Files outside the workspace
 
-Following an agent's file link to a file outside the workspace opens it read-only. External HTML files cannot load neighboring scripts, styles, or images.
+Following an agent's file link to a file outside the workspace opens it read-only. An HTML file can load scripts, styles, images, fonts, audio, and video from its own folder and subfolders, except hidden files. An HTML file saved directly in your home folder or at the top of a drive can't load other files.
 
 ## HTML and PDF files in the file viewer
 

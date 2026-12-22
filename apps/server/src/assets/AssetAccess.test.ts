@@ -291,7 +291,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("issues exact URLs for media and browser documents outside the workspace", () =>
+  it.effect("issues exact URLs for media and documents outside the workspace", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -301,7 +301,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         ["screenshot.png", "image/png"],
         ["recording.mp4", "video/mp4"],
         ["recording.webm", "video/webm"],
-        ["report.html", "text/html"],
         ["report.pdf", "application/pdf"],
         ["notes.odt", "application/vnd.oasis.opendocument.text"],
         ["budget.ods", "application/vnd.oasis.opendocument.spreadsheet"],
@@ -340,6 +339,98 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("lets an HTML page outside the workspace load files from its own folder only", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-page-root-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-page-home-" });
+      const site = path.join(home, "site");
+      yield* fs.makeDirectory(path.join(site, "media"), { recursive: true });
+      yield* fs.makeDirectory(path.join(site, ".hidden"));
+      for (const name of [
+        "page.html",
+        "private.png",
+        "site/page.html",
+        "site/.report.html",
+        "site/app.js",
+        "site/media/clip.mp4",
+        "site/media/voice.wav",
+        "site/data.sqlite",
+        "site/.hidden/secret.png",
+      ]) {
+        yield* fs.writeFileString(path.join(home, name), "0123456789");
+      }
+
+      const open = Effect.fn(function* (page: string, disposition?: "attachment") {
+        const result = yield* issueAssetUrl({
+          resource: {
+            _tag: "media-file",
+            threadId: ThreadId.make("thread-1"),
+            path: page,
+            ...(disposition ? { disposition } : {}),
+          },
+          workspaceRoot: root,
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const token = suffix.slice(0, suffix.indexOf("/"));
+        expect(yield* resolveAsset(token, suffix.slice(token.length + 1)), page).toMatchObject({
+          path: yield* fs.realPath(page),
+        });
+        return token;
+      });
+
+      const token = yield* open(path.join(site, "page.html"));
+      for (const [name, contentType] of [
+        ["page.html", "text/html; charset=utf-8"],
+        ["app.js", "text/javascript"],
+        ["media/clip.mp4", "video/mp4"],
+        ["media/voice.wav", "audio/wav"],
+      ] as const) {
+        const asset = yield* resolveAsset(token, name);
+        if (asset?.kind !== "file") throw new Error(`Expected ${name} to resolve`);
+        const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+        expect(response.headers.get("content-type"), name).toBe(contentType);
+        expect(yield* Effect.promise(() => response.text()), name).toBe("0123456789");
+      }
+      const voice = yield* resolveAsset(token, "media/voice.wav");
+      if (voice?.kind !== "file") throw new Error("Expected the audio file to resolve");
+      const partial = HttpServerResponse.toWeb(yield* assetFileResponse(voice, "bytes=2-5"));
+      expect(partial.status).toBe(206);
+      expect(yield* Effect.promise(() => partial.text())).toBe("2345");
+
+      for (const name of ["../private.png", ".hidden/secret.png", ".report.html", "data.sqlite"]) {
+        expect(yield* resolveAsset(token, name), name).toBeNull();
+      }
+      if (symlinksSupported) {
+        yield* fs.symlink(path.join(home, "private.png"), path.join(site, "linked.png"));
+        expect(yield* resolveAsset(token, "linked.png")).toBeNull();
+      }
+
+      // These open alone: a hidden page, a download, and a page directly in the home directory.
+      for (const alone of [
+        yield* open(path.join(site, ".report.html")),
+        yield* open(path.join(site, "page.html"), "attachment"),
+      ]) {
+        expect(yield* resolveAsset(alone, "app.js")).toBeNull();
+      }
+      const homeToken = yield* open(path.join(home, "page.html"));
+      for (const name of ["private.png", "site/app.js"]) {
+        expect(yield* resolveAsset(homeToken, name), name).toBeNull();
+      }
+
+      // The URL is bound to the folder it was issued for, not to whatever later takes its path.
+      const swapped = path.join(home, "swapped");
+      yield* fs.makeDirectory(swapped);
+      yield* fs.writeFileString(path.join(swapped, "page.html"), "0123456789");
+      const swappedToken = yield* open(path.join(swapped, "page.html"));
+      yield* fs.rename(swapped, path.join(home, "moved"));
+      yield* fs.makeDirectory(swapped);
+      yield* fs.writeFileString(path.join(swapped, "page.html"), "another page");
+      expect(yield* resolveAsset(swappedToken, "page.html")).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 

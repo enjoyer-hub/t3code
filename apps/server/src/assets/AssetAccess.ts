@@ -64,6 +64,7 @@ import {
   HEADER_IMAGE_EXTENSIONS,
   mediaFileRevision,
   openMediaFile,
+  readDirectoryIdentity,
   readImageDimensionsFromHeader,
   readImageDimensionsFromOpenFile,
   realPathWithoutNativeResolver,
@@ -137,6 +138,8 @@ const AssetClaimsSchema = Schema.Union([
     baseRelativePath: Schema.String,
     /** The opened page, which the files it requests are tracked under; absent on older URLs. */
     entryFileName: Schema.optionalKey(Schema.String),
+    /** Set when the root is only the folder of a page outside the workspace; pins that folder. */
+    pageFolder: Schema.optionalKey(Schema.Struct({ device: Schema.String, inode: Schema.String })),
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -410,6 +413,28 @@ const resolveCanonicalWorkspaceFileForRequest = (input: {
     Effect.orElseSucceed(() => null),
   );
 
+/**
+ * Null for a folder that holds far more than one page's files: a drive or mount root, the home
+ * directory, or anything above it. Compared by identity, since one folder can have many spellings.
+ */
+const pageFolderIdentity = Effect.fn("AssetAccess.pageFolderIdentity")(function* (
+  directory: string,
+) {
+  const path = yield* Path.Path;
+  const parent = path.dirname(directory);
+  if (parent === directory) return null;
+  const identity = yield* readDirectoryIdentity(directory);
+  if (!identity || (yield* readDirectoryIdentity(parent))?.device !== identity.device) return null;
+  const home = path.resolve(yield* HostProcess.HomeDirectory);
+  let ancestor = yield* canonicalPath(home).pipe(Effect.orElseSucceed(() => home));
+  while (true) {
+    const other = yield* readDirectoryIdentity(ancestor);
+    if (other?.device === identity.device && other.inode === identity.inode) return null;
+    if (path.dirname(ancestor) === ancestor) return identity;
+    ancestor = path.dirname(ancestor);
+  }
+});
+
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
   function* (input: {
     readonly requestedPath: string;
@@ -483,6 +508,37 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         checkedPath: input.requestedPath,
       });
     }
+    const fileName = path.basename(canonicalFile);
+    const pageDirectory = path.dirname(canonicalFile);
+    const pageFolder =
+      !download &&
+      // A page reached through a workspace link stays a single file.
+      input.expectedCanonicalPath === undefined &&
+      /\.html?$/i.test(fileName) &&
+      isPreviewDependencyPath(fileName, path)
+        ? yield* pageFolderIdentity(pageDirectory)
+        : null;
+    if (pageFolder) {
+      // The page's own folder stands in for the workspace, so the same rules cover what it loads.
+      const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
+      return {
+        claims: {
+          version: 1 as const,
+          kind: "workspace-file" as const,
+          workspaceRoot: pageDirectory,
+          baseRelativePath: ".",
+          entryFileName: fileName,
+          pageFolder,
+          expiresAt: input.expiresAt,
+        },
+        fileName,
+        fileRevision: yield* revisions.revision({
+          workspaceRoot: pageDirectory,
+          entryRelativePath: fileName,
+        }),
+        imageDimensions: null,
+      };
+    }
     return {
       claims: {
         version: 1 as const,
@@ -492,7 +548,7 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         ...opened.identity,
         expiresAt: input.expiresAt,
       },
-      fileName: path.basename(canonicalFile),
+      fileName,
       fileRevision: opened.fileRevision,
       imageDimensions: opened.dimensions,
     };
@@ -545,7 +601,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
       ),
     );
     if (!canonicalFile) {
-      // A link out of the root gets the single-file grant an absolute path would.
+      // A link out of the root gets a single-file grant.
       const linkedFile = yield* resolveCanonicalFile(resolved.absolutePath).pipe(
         Effect.mapError(
           (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
@@ -1196,7 +1252,15 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     previewBaseRelativePath: claims.baseRelativePath,
     previewEntry: decodedPath === claims.entryFileName,
   });
-  return workspaceFile
-    ? ({ kind: "file", path: workspaceFile, renderIntent: "file-preview" } satisfies ResolvedAsset)
-    : null;
+  if (!workspaceFile) return null;
+  if (claims.pageFolder) {
+    const current = yield* readDirectoryIdentity(claims.workspaceRoot);
+    if (current?.device !== claims.pageFolder.device || current.inode !== claims.pageFolder.inode) {
+      return null;
+    }
+  }
+  // Mobile shares these pages from the same URL, so the page itself is sent without preview scripts.
+  return claims.pageFolder && decodedPath === claims.entryFileName
+    ? ({ kind: "file", path: workspaceFile } satisfies ResolvedAsset)
+    : ({ kind: "file", path: workspaceFile, renderIntent: "file-preview" } satisfies ResolvedAsset);
 });

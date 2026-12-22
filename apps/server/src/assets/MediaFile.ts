@@ -112,6 +112,18 @@ export const readFileRevision = (filePath: string) =>
     NodeFSP.stat(filePath, { bigint: true }).then(mediaFileRevision, () => null),
   );
 
+/** Follows links. Null when there is no such directory or its file system reports no inode. */
+export const readDirectoryIdentity = (directoryPath: string) =>
+  Effect.promise(() =>
+    NodeFSP.stat(directoryPath, { bigint: true }).then(
+      (info) =>
+        info.isDirectory() && info.ino !== 0n
+          ? { device: info.dev.toString(), inode: info.ino.toString() }
+          : null,
+      () => null,
+    ),
+  );
+
 const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: number) =>
   Effect.tryPromise({
     try: async () => {
