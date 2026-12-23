@@ -24,6 +24,8 @@ import {
   SourceControlProviderKind,
   RunId,
   ThreadId,
+  type ContextMenuItem,
+  type LocalApi,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
@@ -42,6 +44,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { readLocalApi } from "../localApi";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -1594,6 +1597,140 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("sidebar folders", () => {
+  async function renderFolders() {
+    await using stack = new AsyncDisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const foldersKey = "t3code:sidebar:folders:v1";
+    window.localStorage.removeItem(foldersKey);
+    stack.defer(() => window.localStorage.removeItem(foldersKey));
+    const projects = [project("website"), project("video")];
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      ...Array.from({ length: 10 }, (_, index) => threadShell(projects[0]!.id, index)),
+      // The groups' send times interleave.
+      ...["release", "beta", "release"].map((group, index) =>
+        makeThreadFixture({
+          environmentId: projects[1]!.environmentId,
+          projectId: projects[1]!.id,
+          id: ThreadId.make(`${group}-${index}`),
+          title: `${group} ${index}`,
+          createdAt: `2026-01-02T0${9 - index}:00:00.000Z`,
+          group: { id: group, name: group },
+        }),
+      ),
+      threadShell(projects[1]!.id, 20),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([projects[0]!.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    // The menu answers with the entry the test asks for.
+    let choice: ((item: ContextMenuItem) => boolean) | null = null;
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: {
+        show: async (items: readonly ContextMenuItem[]) =>
+          items.flatMap((item) => [item, ...(item.children ?? [])]).find((item) => choice?.(item))
+            ?.id ?? null,
+      },
+    } as unknown as LocalApi);
+    stack.defer(() => vi.mocked(readLocalApi).mockRestore());
+    const screen = stack.use(
+      await render(
+        <SidebarProvider>
+          <div className="flex w-72 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>,
+      ),
+    );
+    const owned = stack.move();
+    return {
+      screen,
+      row: (id: string) =>
+        screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(id)}"]`),
+      childrenOf: (id: string) =>
+        [
+          ...screen.container.querySelectorAll<HTMLElement>(
+            `[data-sidebar-parent="${CSS.escape(id)}"]`,
+          ),
+        ].map((row) => row.dataset.sidebarRow),
+      pick: async (target: HTMLElement, label: string) => {
+        choice = (item) => item.label === label;
+        await userEvent.click(target, { button: "right" });
+      },
+      [Symbol.asyncDispose]: () => owned.disposeAsync(),
+    };
+  }
+  const WEBSITE = "folder:local:/projects/website";
+
+  it("creates, names, fills, closes and deletes a folder without touching its projects", async () => {
+    await using sidebar = await renderFolders();
+    const { screen, row, childrenOf, pick } = sidebar;
+
+    await userEvent.click(screen.getByRole("button", { name: "New folder" }));
+    await userEvent.fill(screen.getByRole("textbox", { name: "Folder name" }), "Work");
+    await userEvent.keyboard("{Enter}");
+    const heading = () =>
+      screen.container.querySelector<HTMLElement>('button[data-sidebar-row^="user-folder:"]')!;
+    await expect.poll(() => heading()?.textContent).toBe("Work");
+    await expect.poll(() => document.activeElement).toBe(heading());
+    const folderRow = heading().dataset.sidebarRow!;
+
+    await pick(row(WEBSITE)!, "Work");
+    await expect.poll(() => childrenOf(folderRow)).toEqual([WEBSITE]);
+    await pick(row("local:thread-20")!, "Work");
+    await expect.poll(() => childrenOf(folderRow)).toEqual([WEBSITE, "local:thread-20"]);
+
+    await userEvent.click(heading());
+    await expect.poll(() => heading().textContent).toBe("Work11");
+    await expect.poll(() => row(WEBSITE)).toBeNull();
+
+    await pick(heading(), "Delete folder");
+    await expect.poll(() => heading()).toBeNull();
+    await expect.poll(() => row(WEBSITE)?.hasAttribute("data-sidebar-parent")).toBe(false);
+  });
+
+  it("opens a project with three threads and shows five more at a time", async () => {
+    await using sidebar = await renderFolders();
+    const { screen, row, childrenOf } = sidebar;
+    const listed = () => childrenOf(WEBSITE).filter((id) => !id!.endsWith(":more")).length;
+
+    await expect.poll(listed).toBe(3);
+    await userEvent.click(screen.getByText("Show 5 more", { exact: true }));
+    await expect.poll(listed).toBe(8);
+    await userEvent.click(screen.getByText("Show 2 more", { exact: true }));
+    await expect.poll(listed).toBe(10);
+    await expect.element(screen.getByText("Show less", { exact: true })).toBeVisible();
+
+    // Closing and opening the project starts from three again.
+    await userEvent.click(row(WEBSITE)!);
+    await expect.poll(listed).toBe(0);
+    await userEvent.click(row(WEBSITE)!);
+    await expect.poll(listed).toBe(3);
+  });
+
+  it("lists each active thread group under its own heading, below the project folders", async () => {
+    await using sidebar = await renderFolders();
+    const rows = () =>
+      [...sidebar.screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
+        (row) => row.dataset.sidebarRow,
+      );
+    await expect
+      .poll(() => rows().slice(rows().indexOf("folder:local:/projects/video")))
+      .toEqual([
+        "folder:local:/projects/video",
+        "local:thread-20",
+        "group:active:release",
+        "local:release-0",
+        "local:release-2",
+        "group:active:beta",
+        "local:beta-1",
+        "shelf:settled",
+      ]);
   });
 });
 
