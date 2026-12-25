@@ -88,7 +88,7 @@ On web and desktop, with **Boring sidebar** on, you can collect projects and sin
 
 - **Create**: Click **New folder** beside **Search**, then type a name. The button is hidden while you filter by project.
 - **Fill**: Choose **Move to folder** from a project's or thread's menu, or drag the project or thread onto the folder. A project brings all its active threads, also the ones you start later. **Remove from folder** takes it out.
-- **Order**: Drag a project onto another one in the same folder to take its place, or choose **Sort by name** from the folder's **⋯** menu. The order stays until you change it, and a project you add goes to the end.
+- **Order**: A folder lists its projects by name. Drag a project onto another one in the same folder to take its place. The folder then keeps your order, and a project you add goes to the end. **Sort by name** in the folder's **⋯** menu goes back to names.
 - **Rename or delete**: Open the folder's **⋯** menu. Deleting a folder never deletes what is in it: its projects and threads go back to the main list.
 
 Folders are saved on this device only and do not show on mobile. To keep threads together on every device, use a thread group.

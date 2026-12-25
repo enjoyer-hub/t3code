@@ -9,6 +9,8 @@ export const SidebarFolder = Schema.Struct({
   projects: Schema.Array(Schema.String),
   /** `<environment id>:<thread id>` of threads filed on their own, outside their project. */
   threads: Schema.Array(Schema.String),
+  /** True once a project was dragged: `projects` is then the order shown. Otherwise names sort it. */
+  ownOrder: Schema.optionalKey(Schema.Boolean),
 });
 export type SidebarFolder = typeof SidebarFolder.Type;
 
@@ -91,7 +93,11 @@ export interface SidebarFolderProject {
   readonly listedKeys: readonly string[];
 }
 
-/** Moves a project to the place of another one in the same folder. */
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const compareSidebarProjectNames = (left: string, right: string) =>
+  byName.compare(left, right);
+
+/** Moves a project to the place of another one in the same folder, which keeps that order. */
 export function moveProjectInSidebarFolder(
   folders: SidebarFolders,
   id: string,
@@ -108,6 +114,7 @@ export function moveProjectInSidebarFolder(
     const isOther = (key: string) => !project.keys.includes(key) && !target.keys.includes(key);
     return {
       ...folder,
+      ownOrder: true,
       projects: [
         ...folder.projects.slice(0, to).filter(isOther),
         ...(from < to ? [...targets, ...moved] : [...moved, ...targets]),
@@ -117,21 +124,21 @@ export function moveProjectInSidebarFolder(
   });
 }
 
-/** Sorts a folder's projects by name. Ones with no name here, such as deleted ones, go last. */
+/** Sorts a folder's projects by name, and keeps them so. Ones with no name here, such as deleted ones, go last. */
 export function sortSidebarFolderProjects(
   folders: SidebarFolders,
   id: string,
   names: ReadonlyMap<string, string>,
 ): SidebarFolders {
-  const { compare } = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   return folders.map((folder) =>
     folder.id === id
       ? {
           ...folder,
+          ownOrder: false,
           projects: [
             ...folder.projects
               .filter((key) => names.has(key))
-              .sort((left, right) => compare(names.get(left)!, names.get(right)!)),
+              .sort((left, right) => byName.compare(names.get(left)!, names.get(right)!)),
             ...folder.projects.filter((key) => !names.has(key)),
           ],
         }

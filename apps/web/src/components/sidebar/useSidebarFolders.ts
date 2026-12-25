@@ -55,8 +55,23 @@ export function useSidebarFolders() {
     toggleFolder: (id: string) => setFolders((current) => toggleSidebarFolder(current, id)),
     moveFolder: (id: string, targetId: string) =>
       setFolders((current) => moveSidebarFolder(current, id, targetId)),
-    moveProject: (id: string, project: SidebarFolderProject, target: SidebarFolderProject) =>
-      setFolders((current) => moveProjectInSidebarFolder(current, id, project, target)),
+    /** `names` give the order shown until the first move, which the move starts from. */
+    moveProject: (
+      id: string,
+      project: SidebarFolderProject,
+      target: SidebarFolderProject,
+      names: ReadonlyMap<string, string>,
+    ) =>
+      setFolders((current) =>
+        moveProjectInSidebarFolder(
+          current.find((folder) => folder.id === id)?.ownOrder
+            ? current
+            : sortSidebarFolderProjects(current, id, names),
+          id,
+          project,
+          target,
+        ),
+      ),
     sortProjects: (id: string, names: ReadonlyMap<string, string>) =>
       setFolders((current) => sortSidebarFolderProjects(current, id, names)),
     createFolder,
