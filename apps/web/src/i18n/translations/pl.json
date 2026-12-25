@@ -8692,6 +8692,9 @@
   "b80b9f86f2172c46": "Wszystkie projekty",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
+  "50feb45961cf155f": "Zmień nazwę folderu",
+  "6af3bfc8ff40d2fc": "Sortuj według nazwy",
+  "84fcf963ae9e83d0": "Usuń folder",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
   "19180f7cff28da58": "Nie udało się dokończyć wątku",
@@ -8773,6 +8776,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Pokaż mniej",
+  "f62994ed110585fd": "Przeciągnij tutaj projekty lub wątki",
   "1c8202dc72ed807c": "Przypięte",
   "3b9253caa570fffe": "Aktywne",
   "abfca5724188e907": "Pracujące",
@@ -23143,6 +23147,11 @@
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
+  "d5c8fa1b5d3127db": "Nazwa folderu",
+  "18876f5848576ba7": ["Akcje folderu ", ["name"]],
+  "2fee5f234c9e2750": "Przenieś do folderu",
+  "eaae62c59e280f49": "Nowy folder…",
+  "224dd9c6e37cf825": "Usuń z folderu",
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
   "c153f5c952ec25fd": [
     [
@@ -23244,6 +23253,7 @@
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
+  "b746ff89419e03ef": "Nowy folder",
   "dc86c8aff6df73a3": ["Nowy wątek w bieżącym projekcie: Shift+klik (", ["shortcut"], ")"],
   "632c589328065f7f": "Nowy wątek w bieżącym projekcie: Shift+klik",
   "0470729a34dd357e": [
@@ -23858,6 +23868,8 @@
     ["version"],
     " ponownie z przycisku aktualizacji."
   ],
+  "b58b704a8ad7f789": ["Usunięto folder „", ["name"], "”"],
+  "97d24c2c7a158360": "Jego projekty i wątki wróciły na główną listę.",
   "9e415f0ae5ad30e1": "Aktualizacja dostawcy przerwana",
   "aed147971ae54e39": "Nie udało się skopiować",
   "6f1987ad33d55517": ["Nasycenie i jasność: ", ["label"]],

@@ -36,6 +36,13 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "m15 5 4 4" } },
   ],
+  "arrow-down-a-z": [
+    { tag: "path", attrs: { d: "m3 16 4 4 4-4" } },
+    { tag: "path", attrs: { d: "M7 20V4" } },
+    { tag: "path", attrs: { d: "M20 8h-5" } },
+    { tag: "path", attrs: { d: "M15 10V6.5a2.5 2.5 0 0 1 5 0V10" } },
+    { tag: "path", attrs: { d: "M15 14h5l-5 6h5" } },
+  ],
   copy: [
     { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },
     { tag: "path", attrs: { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" } },
