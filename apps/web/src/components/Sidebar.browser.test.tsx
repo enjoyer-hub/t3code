@@ -1572,9 +1572,19 @@ describe("sidebar folders", () => {
         </SidebarProvider>,
       ),
     );
+    const heading = () =>
+      screen.container.querySelector<HTMLElement>('button[data-sidebar-row^="user-folder:"]')!;
     const owned = stack.move();
     return {
       screen,
+      heading,
+      createFolder: async (name: string) => {
+        await userEvent.click(screen.getByRole("button", { name: "New folder" }));
+        await userEvent.fill(screen.getByRole("textbox", { name: "Folder name" }), name);
+        await userEvent.keyboard("{Enter}");
+        await expect.poll(() => heading()?.textContent).toBe(name);
+        return heading().dataset.sidebarRow!;
+      },
       row: (id: string) =>
         screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(id)}"]`),
       childrenOf: (id: string) =>
@@ -1591,19 +1601,14 @@ describe("sidebar folders", () => {
     };
   }
   const WEBSITE = "folder:local:/projects/website";
+  const VIDEO = "folder:local:/projects/video";
 
   it("creates, names, fills, closes and deletes a folder without touching its projects", async () => {
     await using sidebar = await renderFolders();
-    const { screen, row, childrenOf, pick } = sidebar;
+    const { heading, row, childrenOf, pick } = sidebar;
 
-    await userEvent.click(screen.getByRole("button", { name: "New folder" }));
-    await userEvent.fill(screen.getByRole("textbox", { name: "Folder name" }), "Work");
-    await userEvent.keyboard("{Enter}");
-    const heading = () =>
-      screen.container.querySelector<HTMLElement>('button[data-sidebar-row^="user-folder:"]')!;
-    await expect.poll(() => heading()?.textContent).toBe("Work");
+    const folderRow = await sidebar.createFolder("Work");
     await expect.poll(() => document.activeElement).toBe(heading());
-    const folderRow = heading().dataset.sidebarRow!;
 
     await pick(row(WEBSITE)!, "Work");
     await expect.poll(() => childrenOf(folderRow)).toEqual([WEBSITE]);
@@ -1617,6 +1622,25 @@ describe("sidebar folders", () => {
     await pick(heading(), "Delete folder");
     await expect.poll(() => heading()).toBeNull();
     await expect.poll(() => row(WEBSITE)?.hasAttribute("data-sidebar-parent")).toBe(false);
+  });
+
+  it("lists a folder's projects in the order the user gives them, not by activity", async () => {
+    await using sidebar = await renderFolders();
+    const { row, pick } = sidebar;
+    const projects = (parent: string) =>
+      sidebar.childrenOf(parent).filter((id) => id!.startsWith("folder:"));
+    const folderRow = await sidebar.createFolder("Work");
+
+    // The list outside shows Website first.
+    await pick(row(VIDEO)!, "Work");
+    await pick(row(WEBSITE)!, "Work");
+    await expect.poll(() => projects(folderRow)).toEqual([VIDEO, WEBSITE]);
+
+    await userEvent.dragAndDrop(row(VIDEO)!, row(WEBSITE)!);
+    await expect.poll(() => projects(folderRow)).toEqual([WEBSITE, VIDEO]);
+
+    await pick(sidebar.heading(), "Sort by name");
+    await expect.poll(() => projects(folderRow)).toEqual([VIDEO, WEBSITE]);
   });
 
   it("opens a project with three threads and shows five more at a time", async () => {
@@ -1645,9 +1669,9 @@ describe("sidebar folders", () => {
         (row) => row.dataset.sidebarRow,
       );
     await expect
-      .poll(() => rows().slice(rows().indexOf("folder:local:/projects/video")))
+      .poll(() => rows().slice(rows().indexOf(VIDEO)))
       .toEqual([
-        "folder:local:/projects/video",
+        VIDEO,
         "local:thread-20",
         "group:active:release",
         "local:release-0",

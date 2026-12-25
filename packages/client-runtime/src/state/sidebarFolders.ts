@@ -84,7 +84,65 @@ export function moveSidebarFolder(
   return [...rest.slice(0, to), moved, ...rest.slice(to)];
 }
 
-/** Files projects and threads in one folder, or back at the top level when `id` is null. */
+export interface SidebarFolderProject {
+  /** The keys of all its copies. They move together. */
+  readonly keys: readonly string[];
+  /** The keys of the copies that show now. The project lists at the first one's place. */
+  readonly listedKeys: readonly string[];
+}
+
+/** Moves a project to the place of another one in the same folder. */
+export function moveProjectInSidebarFolder(
+  folders: SidebarFolders,
+  id: string,
+  project: SidebarFolderProject,
+  target: SidebarFolderProject,
+): SidebarFolders {
+  return folders.map((folder) => {
+    if (folder.id !== id) return folder;
+    const from = folder.projects.findIndex((key) => project.listedKeys.includes(key));
+    const to = folder.projects.findIndex((key) => target.listedKeys.includes(key));
+    if (from < 0 || to < 0) return folder;
+    const moved = folder.projects.filter((key) => project.keys.includes(key));
+    const targets = folder.projects.filter((key) => target.keys.includes(key));
+    const isOther = (key: string) => !project.keys.includes(key) && !target.keys.includes(key);
+    return {
+      ...folder,
+      projects: [
+        ...folder.projects.slice(0, to).filter(isOther),
+        ...(from < to ? [...targets, ...moved] : [...moved, ...targets]),
+        ...folder.projects.slice(to).filter(isOther),
+      ],
+    };
+  });
+}
+
+/** Sorts a folder's projects by name. Ones with no name here, such as deleted ones, go last. */
+export function sortSidebarFolderProjects(
+  folders: SidebarFolders,
+  id: string,
+  names: ReadonlyMap<string, string>,
+): SidebarFolders {
+  const { compare } = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  return folders.map((folder) =>
+    folder.id === id
+      ? {
+          ...folder,
+          projects: [
+            ...folder.projects
+              .filter((key) => names.has(key))
+              .sort((left, right) => compare(names.get(left)!, names.get(right)!)),
+            ...folder.projects.filter((key) => !names.has(key)),
+          ],
+        }
+      : folder,
+  );
+}
+
+/**
+ * Files projects and threads in one folder, or back at the top level when `id` is null. New ones go
+ * to the end and ones already in the folder keep their place.
+ */
 export function fileInSidebarFolder(
   folders: SidebarFolders,
   id: string | null,
@@ -96,15 +154,15 @@ export function fileInSidebarFolder(
   const threads = new Set(entries.threads);
   if (projects.size + threads.size === 0) return folders;
   return folders.map((folder) => {
-    const keptProjects = folder.projects.filter((key) => !projects.has(key));
-    const keptThreads = folder.threads.filter((key) => !threads.has(key));
     if (folder.id === id) {
       return {
         ...folder,
-        projects: [...keptProjects, ...projects],
-        threads: [...keptThreads, ...threads],
+        projects: [...new Set([...folder.projects, ...projects])],
+        threads: [...new Set([...folder.threads, ...threads])],
       };
     }
+    const keptProjects = folder.projects.filter((key) => !projects.has(key));
+    const keptThreads = folder.threads.filter((key) => !threads.has(key));
     return keptProjects.length === folder.projects.length &&
       keptThreads.length === folder.threads.length
       ? folder
@@ -112,15 +170,20 @@ export function fileInSidebarFolder(
   });
 }
 
+type ProjectRefs = ReadonlyArray<{ readonly environmentId: string; readonly projectId: string }>;
+
+/** A project's place in the folder, or -1. A project with several copies has the first one's. */
+export function sidebarFolderProjectIndex(folder: SidebarFolder, memberProjectRefs: ProjectRefs) {
+  return folder.projects.findIndex((key) =>
+    memberProjectRefs.some((ref) => `${ref.environmentId}:${ref.projectId}` === key),
+  );
+}
+
 export function sidebarFolderOfProject(
   folders: SidebarFolders,
-  memberProjectRefs: ReadonlyArray<{ readonly environmentId: string; readonly projectId: string }>,
+  memberProjectRefs: ProjectRefs,
 ): SidebarFolder | undefined {
-  return folders.find((folder) =>
-    memberProjectRefs.some((ref) =>
-      folder.projects.includes(`${ref.environmentId}:${ref.projectId}`),
-    ),
-  );
+  return folders.find((folder) => sidebarFolderProjectIndex(folder, memberProjectRefs) >= 0);
 }
 
 export function sidebarFolderOfThread(

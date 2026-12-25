@@ -1,13 +1,16 @@
 import {
   addSidebarFolder,
   fileInSidebarFolder,
+  moveProjectInSidebarFolder,
   moveSidebarFolder,
   removeSidebarFolder,
   renameSidebarFolder,
   restoreSidebarFolder,
   SidebarFolders,
+  sortSidebarFolderProjects,
   toggleSidebarFolder,
   type SidebarFolderEntries,
+  type SidebarFolderProject,
 } from "@t3tools/client-runtime/state/sidebar-folders";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -52,6 +55,10 @@ export function useSidebarFolders() {
     toggleFolder: (id: string) => setFolders((current) => toggleSidebarFolder(current, id)),
     moveFolder: (id: string, targetId: string) =>
       setFolders((current) => moveSidebarFolder(current, id, targetId)),
+    moveProject: (id: string, project: SidebarFolderProject, target: SidebarFolderProject) =>
+      setFolders((current) => moveProjectInSidebarFolder(current, id, project, target)),
+    sortProjects: (id: string, names: ReadonlyMap<string, string>) =>
+      setFolders((current) => sortSidebarFolderProjects(current, id, names)),
     createFolder,
     file,
     fileFromMenu: (choice: SidebarFolderMenuId, entries: SidebarFolderEntries) => {
