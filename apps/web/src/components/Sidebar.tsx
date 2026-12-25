@@ -57,6 +57,7 @@ import {
   SIDEBAR_FOLDER_PAGE_COUNT,
   sidebarFolderOfProject,
   sidebarFolderOfThread,
+  sidebarFolderProjectIndex,
   type SidebarFolders,
 } from "@t3tools/client-runtime/state/sidebar-folders";
 import {
@@ -130,6 +131,7 @@ import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
   buildProjectGroups,
+  type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -714,10 +716,14 @@ function useSidebarThreads(input: {
     allProjectFolders === null
       ? []
       : input.userFolders.flatMap((folder) => {
-          const projects = allProjectFolders.filter(
-            ({ group }) =>
-              sidebarFolderOfProject(input.userFolders, group.memberProjectRefs) === folder,
-          );
+          const placeOf = ({ group }: (typeof allProjectFolders)[number]) =>
+            sidebarFolderProjectIndex(folder, group.memberProjectRefs);
+          const projects = allProjectFolders
+            .filter(
+              ({ group }) =>
+                sidebarFolderOfProject(input.userFolders, group.memberProjectRefs) === folder,
+            )
+            .sort((left, right) => placeOf(left) - placeOf(right));
           const looseThreads = activeThreads.filter((thread) =>
             folder.threads.includes(threadShellKey(thread)),
           );
@@ -1463,6 +1469,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     finishRename: finishFolderRename,
     toggleFolder: toggleUserFolder,
     moveFolder,
+    moveProject: moveProjectInFolder,
+    sortProjects: sortFolderProjects,
     createFolder,
     file: fileInFolder,
     fileFromMenu: fileFromFolderMenu,
@@ -1476,29 +1484,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : projectGroups.find((group) => group.projectKey === draggedProjectKey);
   const folderIdOfProject = (group: SidebarProjectSnapshot) =>
     sidebarFolderOfProject(sidebarFolders, group.memberProjectRefs)?.id ?? null;
-  // Includes the project's copies on environments the filter hides, so they file together.
-  const projectFolderEntries = (group: SidebarProjectSnapshot) => {
-    const { memberProjectRefs } =
-      buildProjectGroups({
-        projects,
-        settings: projectGroupingSettings,
-        groupScratchProjects: true,
-      }).find((candidate) => candidate.key === group.projectKey) ?? group;
-    return { projects: memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`) };
-  };
+  // Includes the projects' copies on environments the filter hides, so they file together.
+  const unfilteredProjectGroups = () =>
+    buildProjectGroups({
+      projects,
+      settings: projectGroupingSettings,
+      groupScratchProjects: true,
+    });
+  const projectFolderKeys = ({ memberProjectRefs }: Pick<ProjectGroup, "memberProjectRefs">) =>
+    memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`);
+  const projectFolderEntries = (group: SidebarProjectSnapshot) => ({
+    projects: projectFolderKeys(
+      unfilteredProjectGroups().find((candidate) => candidate.key === group.projectKey) ?? group,
+    ),
+  });
   const canReorderOnto = (dragged: SidebarProjectSnapshot, target: SidebarProjectSnapshot) =>
     manualProjectOrder && sidebarProjectSection(dragged) === sidebarProjectSection(target);
+  // A folder keeps its own order, so its projects reorder under any project order setting.
   const projectAcceptsDrop = (target: SidebarProjectSnapshot) =>
     draggedProject !== undefined &&
     draggedProject !== target &&
-    (folderIdOfProject(draggedProject) !== folderIdOfProject(target) ||
+    (folderIdOfProject(target) !== null ||
+      folderIdOfProject(draggedProject) !== null ||
       canReorderOnto(draggedProject, target));
   const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
     if (!draggedProject || draggedProject === target) return;
     const folderId = folderIdOfProject(target);
     if (folderIdOfProject(draggedProject) !== folderId)
       fileInFolder(folderId, projectFolderEntries(draggedProject));
-    if (canReorderOnto(draggedProject, target))
+    else if (folderId !== null) {
+      const entry = (group: SidebarProjectSnapshot) => ({
+        keys: projectFolderEntries(group).projects,
+        listedKeys: projectFolderKeys(group),
+      });
+      moveProjectInFolder(folderId, entry(draggedProject), entry(target));
+    }
+    if (folderId === null && canReorderOnto(draggedProject, target))
       useUiStateStore
         .getState()
         .reorderProjects(
@@ -1522,11 +1543,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (folderId: string, position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
       if (!api) return;
+      const folder = sidebarFolders.find((candidate) => candidate.id === folderId);
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
               { id: "rename", label: gt`Rename folder`, icon: "pencil" },
+              ...(folder && folder.projects.length > 1
+                ? [{ id: "sort" as const, label: gt`Sort by name`, icon: "arrow-down-a-z" }]
+                : []),
               {
                 id: "delete",
                 label: gt`Delete folder`,
@@ -1543,6 +1568,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "rename":
             startFolderRename(folderId);
+            return;
+          case "sort":
+            sortFolderProjects(
+              folderId,
+              new Map(
+                unfilteredProjectGroups().flatMap((group) =>
+                  projectFolderKeys(group).map((key) => [key, group.label] as const),
+                ),
+              ),
+            );
             return;
           case "delete":
             deleteFolder(folderId);
