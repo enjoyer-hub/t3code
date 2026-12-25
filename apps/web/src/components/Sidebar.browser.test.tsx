@@ -1624,16 +1624,17 @@ describe("sidebar folders", () => {
     await expect.poll(() => row(WEBSITE)?.hasAttribute("data-sidebar-parent")).toBe(false);
   });
 
-  it("lists a folder's projects in the order the user gives them, not by activity", async () => {
+  it("lists a folder's projects by name until the user gives them an order", async () => {
     await using sidebar = await renderFolders();
     const { row, pick } = sidebar;
     const projects = (parent: string) =>
       sidebar.childrenOf(parent).filter((id) => id!.startsWith("folder:"));
     const folderRow = await sidebar.createFolder("Work");
 
-    // The list outside shows Website first.
-    await pick(row(VIDEO)!, "Work");
+    // The list outside shows Website first, and it is filed first.
     await pick(row(WEBSITE)!, "Work");
+    await expect.poll(() => projects(folderRow)).toEqual([WEBSITE]);
+    await pick(row(VIDEO)!, "Work");
     await expect.poll(() => projects(folderRow)).toEqual([VIDEO, WEBSITE]);
 
     await userEvent.dragAndDrop(row(VIDEO)!, row(WEBSITE)!);

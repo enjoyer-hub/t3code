@@ -54,6 +54,7 @@ import {
   sidebarFolderOfProject,
   sidebarFolderOfThread,
   sidebarFolderProjectIndex,
+  compareSidebarProjectNames,
   type SidebarFolders,
 } from "@t3tools/client-runtime/state/sidebar-folders";
 import {
@@ -717,7 +718,11 @@ function useSidebarThreads(input: {
               ({ group }) =>
                 sidebarFolderOfProject(input.userFolders, group.memberProjectRefs) === folder,
             )
-            .sort((left, right) => placeOf(left) - placeOf(right));
+            .sort((left, right) =>
+              folder.ownOrder
+                ? placeOf(left) - placeOf(right)
+                : compareSidebarProjectNames(left.group.displayName, right.group.displayName),
+            );
           const looseThreads = activeThreads.filter((thread) =>
             folder.threads.includes(threadShellKey(thread)),
           );
@@ -1490,6 +1495,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       unfilteredProjectGroups().find((candidate) => candidate.key === group.projectKey) ?? group,
     ),
   });
+  const projectFolderNames = () =>
+    new Map(
+      unfilteredProjectGroups().flatMap((group) =>
+        projectFolderKeys(group).map((key) => [key, group.label] as const),
+      ),
+    );
   const canReorderOnto = (dragged: SidebarProjectSnapshot, target: SidebarProjectSnapshot) =>
     manualProjectOrder && sidebarProjectSection(dragged) === sidebarProjectSection(target);
   // A folder keeps its own order, so its projects reorder under any project order setting.
@@ -1509,7 +1520,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         keys: projectFolderEntries(group).projects,
         listedKeys: projectFolderKeys(group),
       });
-      moveProjectInFolder(folderId, entry(draggedProject), entry(target));
+      moveProjectInFolder(folderId, entry(draggedProject), entry(target), projectFolderNames());
     }
     if (folderId === null && canReorderOnto(draggedProject, target))
       useUiStateStore
@@ -1541,7 +1552,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "rename", label: gt`Rename folder`, icon: "pencil" },
-              ...(folder && folder.projects.length > 1
+              ...(folder?.ownOrder && folder.projects.length > 1
                 ? [{ id: "sort" as const, label: gt`Sort by name`, icon: "arrow-down-a-z" }]
                 : []),
               {
@@ -1562,14 +1573,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             startFolderRename(folderId);
             return;
           case "sort":
-            sortFolderProjects(
-              folderId,
-              new Map(
-                unfilteredProjectGroups().flatMap((group) =>
-                  projectFolderKeys(group).map((key) => [key, group.label] as const),
-                ),
-              ),
-            );
+            sortFolderProjects(folderId, projectFolderNames());
             return;
           case "delete":
             deleteFolder(folderId);
