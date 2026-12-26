@@ -1601,7 +1601,9 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar folders", () => {
-  async function renderFolders() {
+  async function renderFolders(
+    grouped: ReadonlyArray<{ readonly group: string; readonly project: number }> = [],
+  ) {
     await using stack = new AsyncDisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -1613,11 +1615,10 @@ describe("sidebar folders", () => {
     vi.mocked(useProjects).mockReturnValue(projects);
     vi.mocked(useQuietThreadShells).mockReturnValue([
       ...Array.from({ length: 10 }, (_, index) => threadShell(projects[0]!.id, index)),
-      // The groups' send times interleave.
-      ...["release", "beta", "release"].map((group, index) =>
+      ...grouped.map(({ group, project: at }, index) =>
         makeThreadFixture({
-          environmentId: projects[1]!.environmentId,
-          projectId: projects[1]!.id,
+          environmentId: projects[at]!.environmentId,
+          projectId: projects[at]!.id,
           id: ThreadId.make(`${group}-${index}`),
           title: `${group} ${index}`,
           createdAt: `2026-01-02T0${9 - index}:00:00.000Z`,
@@ -1738,8 +1739,16 @@ describe("sidebar folders", () => {
     await expect.poll(listed).toBe(3);
   });
 
-  it("lists each active thread group under its own heading, below the project folders", async () => {
-    await using sidebar = await renderFolders();
+  it("lists a thread group in the project or folder that holds all its threads", async () => {
+    // Release and beta interleave in the video project. Launch is in both projects.
+    await using sidebar = await renderFolders([
+      { group: "release", project: 1 },
+      { group: "beta", project: 1 },
+      { group: "release", project: 1 },
+      { group: "launch", project: 0 },
+      { group: "launch", project: 1 },
+    ]);
+    const { row, childrenOf, pick } = sidebar;
     const rows = () =>
       [...sidebar.screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
         (row) => row.dataset.sidebarRow,
@@ -1748,14 +1757,38 @@ describe("sidebar folders", () => {
       .poll(() => rows().slice(rows().indexOf(VIDEO)))
       .toEqual([
         VIDEO,
-        "local:thread-20",
         "group:active:release",
         "local:release-0",
         "local:release-2",
         "group:active:beta",
         "local:beta-1",
+        "local:thread-20",
+        "group:active:launch",
+        "local:launch-3",
+        "local:launch-4",
         "shelf:settled",
       ]);
+    expect(childrenOf(VIDEO)).toEqual([
+      "group:active:release",
+      "group:active:beta",
+      "local:thread-20",
+    ]);
+
+    // Launch joins the folder once both of its projects are there.
+    const folderRow = await sidebar.createFolder("Work");
+    await pick(row(VIDEO)!, "Work");
+    await expect.poll(() => childrenOf(folderRow)).toEqual([VIDEO]);
+    expect(row("group:active:launch")!.hasAttribute("data-sidebar-parent")).toBe(false);
+    await pick(row(WEBSITE)!, "Work");
+    await expect.poll(() => childrenOf(folderRow)).toEqual([VIDEO, WEBSITE, "group:active:launch"]);
+
+    // Closing a project or the folder hides its groups and counts their threads.
+    await userEvent.click(row(VIDEO)!);
+    await expect.poll(() => row("group:active:release")).toBeNull();
+    expect(row(VIDEO)!.textContent).toMatch(/video4$/);
+    await userEvent.click(sidebar.heading());
+    await expect.poll(() => row("group:active:launch")).toBeNull();
+    expect(sidebar.heading().textContent).toBe("Work16");
   });
 });
 
