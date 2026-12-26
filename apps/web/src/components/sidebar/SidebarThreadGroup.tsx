@@ -53,11 +53,13 @@ import {
 } from "../Sidebar.logic";
 import {
   SIDEBAR_GROUP_DRAG_OFFSET,
+  SIDEBAR_GROUP_INDENT,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
   SnoozeWakeLabel,
   TopStatusIcon,
   resolveThreadStatusPresentation,
+  type SidebarGroupPlace,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -124,11 +126,6 @@ function resolveHeadingStatus(
   return best;
 }
 
-/** The group of a heading's row id. Undefined for a thread row. */
-export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
-/** The section a heading's row id lists in. */
-export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
-
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
 const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
 
@@ -140,9 +137,12 @@ function collapseKey(section: SidebarSection, groupId: string) {
   return startsCollapsed(section) ? `${section}:${groupId}` : groupId;
 }
 
-// One outline for each group in each section. `toggled` holds collapse keys.
+/** A section's threads. Boring mode lists Active by project, and passes that project's key. */
+type OutlineSection = readonly [SidebarSection, readonly Thread[], project?: string];
+
+// One outline for each group in each entry of `sections`. `toggled` holds collapse keys.
 function sidebarOutlines(
-  sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
+  sections: ReadonlyArray<OutlineSection>,
   toggled: ReadonlySet<string>,
   activeKey: string | null,
   settledThreads: readonly Thread[],
@@ -156,10 +156,10 @@ function sidebarOutlines(
     if (thread.group?.icon && !groupIcons.has(thread.group.id))
       groupIcons.set(thread.group.id, thread.group.icon);
   }
-  for (const [section, threads] of sections) {
+  for (const [section, threads, project] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
-      const id = `group:${section}:${groupId}`;
+      const id = `group:${section}:${groupId}${project === undefined ? "" : `:${project}`}`;
       const group = members[0]!.group!;
       const icon = groupIcons.get(groupId);
       const outline = {
@@ -193,7 +193,7 @@ const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
  * sides of a hook call stops the compiler from caching the drag callbacks.
  */
 export function useSidebarOutlines(input: {
-  readonly sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>;
+  readonly sections: ReadonlyArray<OutlineSection>;
   readonly routeKey: string | null;
   /** Every thread key the sections list, in order. */
   readonly threadKeys: readonly string[];
@@ -229,7 +229,7 @@ export function useSidebarOutlines(input: {
     outlines,
     /** By heading row id. */
     groupOutlines: new Map([...outlines.values()].map((outline) => [outline.id, outline])),
-    /** By group id. A group with rows in two sections has two outlines; either names it. */
+    /** By group id. A group with rows in two sections or projects has two outlines; either names it. */
     groupOutlinesByGroup: new Map(
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
@@ -243,6 +243,9 @@ export function useSidebarOutlines(input: {
 
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  place: SidebarGroupPlace | undefined;
+  /** The tree row of the project it lists in. */
+  parentRow: string | undefined;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -349,6 +352,7 @@ export function SidebarThreadGroup(props: {
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
+        props.place && SIDEBAR_GROUP_INDENT[props.place],
         props.tint &&
           cn(
             "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
@@ -384,7 +388,7 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          section === "active" || section === "pinned" ? props.parentRow : `shelf:${section}`
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}

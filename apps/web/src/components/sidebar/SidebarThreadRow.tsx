@@ -66,7 +66,6 @@ import {
 import {
   memo,
   Fragment,
-  useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -169,6 +168,7 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
 } from "./sidebarRowLayout";
+import { SidebarRenameInput } from "./SidebarRenameInput";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -876,12 +876,28 @@ export function ThreadTopStatusLabel(props: {
   );
 }
 
+/** The project a thread group lists in: one in the main list, or one in the user's folder. */
+export type SidebarGroupPlace = "project" | "folder-project";
+
+// A margin, so a group's tint and connector line move in with it.
+export const SIDEBAR_GROUP_INDENT: Record<SidebarGroupPlace, string> = {
+  project: "ms-2.5",
+  "folder-project": "ms-5.5",
+};
+
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   // "outline" is a row under a thread group.
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
+  /**
+   * Folder rows inside a folder the user made. "project" sits under a project there; "loose" is
+   * filed on its own, so it names its project with the icon.
+   */
+  nesting?: "project" | "loose" | undefined;
+  /** Outline rows: what the group lists in. */
+  groupPlace?: SidebarGroupPlace | undefined;
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
@@ -953,52 +969,6 @@ type SidebarThreadRowProps = {
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
 };
-
-// Mounted only while renaming, so each rename starts uncommitted.
-function ThreadRenameInput(props: {
-  title: string;
-  onTitleChange: (title: string) => void;
-  onCommit: () => void;
-  onCancel: () => void;
-  className?: string | undefined;
-}) {
-  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
-  const settledRef = useRef(false);
-  const gt = useGT();
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    event.stopPropagation();
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCommit();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCancel();
-    }
-  };
-  return (
-    <input
-      autoFocus
-      value={props.title}
-      dir="auto"
-      aria-label={gt`Thread title`}
-      onChange={(event) => props.onTitleChange(event.target.value)}
-      onFocus={(event) => event.currentTarget.select()}
-      onKeyDown={handleKeyDown}
-      onBlur={() => {
-        if (!settledRef.current) props.onCommit();
-      }}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      className={cn(
-        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
-        props.className,
-      )}
-    />
-  );
-}
 
 /** Lines joined into one keep a spacer only where it separates two items. */
 function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
@@ -1381,8 +1351,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
   const title = isRenaming ? (
-    <ThreadRenameInput
+    <SidebarRenameInput
       title={renamingTitle}
+      label={gt`Thread title`}
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
@@ -1906,11 +1877,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "list-none",
           !outline && skipOffscreenClassName,
+          props.nesting && "ps-3",
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
           outline && "relative",
+          outline && props.groupPlace && SIDEBAR_GROUP_INDENT[props.groupPlace],
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
             props.groupTint &&
@@ -1967,7 +1940,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                outline ? "ps-3" : inFolder && props.nesting !== "loose" && "ps-9",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1981,11 +1954,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder || !shows("projectIcon") ? null : (
+            {(inFolder && props.nesting !== "loose") || !shows("projectIcon") ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
-                  (!props.isActive || variantAction === "unsettle") &&
+                  !inFolder &&
+                    (!props.isActive || variantAction === "unsettle") &&
                     DIMMED_PROJECT_ICON_CLASS_NAME,
                 )}
               >
@@ -1998,7 +1972,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline && shows("projectIcon") ? projectFavicon : null}
+            {outline && !props.groupPlace && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
             {title}
             {outline ? (
