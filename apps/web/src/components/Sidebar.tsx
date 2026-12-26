@@ -53,13 +53,14 @@ import {
   threadGroupPinTargets,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
-  placeSidebarThreadGroups,
   previewSidebarFolderThreads,
   SIDEBAR_FOLDER_PAGE_COUNT,
   sidebarFolderOfProject,
   sidebarFolderOfThread,
   sidebarFolderProjectIndex,
   compareSidebarProjectNames,
+  splitSidebarProjectThreads,
+  threadGroupsAcrossProjects,
   type SidebarFolders,
 } from "@t3tools/client-runtime/state/sidebar-folders";
 import {
@@ -162,7 +163,7 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
-import { getClientSettings, useClientSettings } from "../hooks/useSettings";
+import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
@@ -278,12 +279,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
-import {
-  outlineGroupId,
-  outlineSection,
-  SidebarThreadGroup,
-  useSidebarOutlines,
-} from "./sidebar/SidebarThreadGroup";
+import { SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -666,23 +662,20 @@ function useSidebarThreads(input: {
     folderGroups === null ? [] : input.userFolders.flatMap((folder) => folder.threads),
   );
   const isFiled = (thread: EnvironmentThreadShell) => filedThreadKeys.has(threadShellKey(thread));
-  const snapshotByProject = new Map(
+  const projectKeyByRef = new Map(
     folderGroups?.flatMap((group) =>
-      group.memberProjectRefs.map((ref) => [`${ref.environmentId}:${ref.projectId}`, group]),
+      group.memberProjectRefs.map((ref) => [
+        `${ref.environmentId}:${ref.projectId}`,
+        group.projectKey,
+      ]),
     ),
   );
-  const threadGroupPlaces = placeSidebarThreadGroups(
-    folderGroups === null
-      ? EMPTY_THREADS
-      : adjacentGroupMembers(
-          activeThreads.filter((thread) => thread.group != null && !isFiled(thread)),
-        ),
+  // Settled threads count too, so a thread gets no heading when the rest of its group settles.
+  const groupsAcrossProjects = threadGroupsAcrossProjects(
+    folderGroups === null ? EMPTY_THREADS : threads,
     (thread) => {
-      const project = snapshotByProject.get(`${thread.environmentId}:${thread.projectId}`);
-      return {
-        project: project?.projectKey,
-        folder: project && sidebarFolderOfProject(input.userFolders, project.memberProjectRefs)?.id,
-      };
+      const key = `${thread.environmentId}:${thread.projectId}`;
+      return projectKeyByRef.get(key) ?? key;
     },
   );
   const isOpenThread = (thread: EnvironmentThreadShell) =>
@@ -695,9 +688,9 @@ function useSidebarThreads(input: {
       ? null
       : groupSidebarThreadsByProject(
           folderGroups,
-          activeThreads.filter((thread) => thread.group == null && !isFiled(thread)),
-          // A project stays listed while its threads are in groups or folders. Filing a project is
-          // a choice to keep it at hand, so it stays without active threads too.
+          activeThreads.filter((thread) => !isFiled(thread)),
+          // A project stays listed while its threads are in folders. Filing a project is a choice
+          // to keep it at hand, so it stays without active threads too.
           (group) =>
             keepEmpty(group) ||
             group.memberProjectRefs.some((ref) =>
@@ -710,15 +703,19 @@ function useSidebarThreads(input: {
             projectExpandedById,
             sidebarFolderExpansionKeys(entry.group),
           );
-          const grouped = threadGroupPlaces.byProject.get(entry.group.projectKey) ?? EMPTY_THREADS;
-          const allThreads = [...grouped, ...entry.threads];
+          const { grouped, single } = splitSidebarProjectThreads(
+            entry.threads,
+            groupsAcrossProjects,
+          );
+          const groupedThreads = adjacentGroupMembers(grouped);
+          const allThreads = [...groupedThreads, ...single];
           return {
             group: entry.group,
             collapsed,
             allThreads,
-            groupedThreads: collapsed ? EMPTY_THREADS : grouped,
+            groupedThreads: collapsed ? EMPTY_THREADS : groupedThreads,
             ...previewSidebarFolderThreads({
-              threads: collapsed ? allThreads : entry.threads,
+              threads: collapsed ? allThreads : single,
               collapsed,
               pages: folderPages.get(entry.group.projectKey) ?? 0,
               isOpenThread,
@@ -750,16 +747,14 @@ function useSidebarThreads(input: {
             folder.threads.includes(threadShellKey(thread)),
           );
           if (projects.length + looseThreads.length === 0 && !input.keepEmptyUserFolders) return [];
-          const grouped = threadGroupPlaces.byFolder.get(folder.id) ?? EMPTY_THREADS;
           // A closed folder hides its projects too, so the open thread lists right under it.
           const threads = folder.collapsed
-            ? [...projects.flatMap((entry) => entry.allThreads), ...grouped, ...looseThreads]
+            ? [...projects.flatMap((entry) => entry.allThreads), ...looseThreads]
             : looseThreads;
           return [
             {
               folder,
               projects: folder.collapsed ? [] : projects,
-              groupedThreads: folder.collapsed ? EMPTY_THREADS : grouped,
               isEmpty: folder.projects.length + folder.threads.length === 0,
               ...previewSidebarFolderThreads({
                 threads,
@@ -770,28 +765,18 @@ function useSidebarThreads(input: {
             },
           ];
         });
-  // The threads under a group heading. A closed project or folder has no headings in it.
-  const activeListThreads =
-    folderGroups === null
-      ? activeThreads
-      : [
-          ...userFolders.flatMap((folder) => [
-            ...folder.projects.flatMap((project) => project.groupedThreads),
-            ...folder.groupedThreads,
-          ]),
-          ...(projectFolders?.flatMap((project) => project.groupedThreads) ?? EMPTY_THREADS),
-          ...threadGroupPlaces.alone,
-        ];
+  const listedProjects = projectFolders && [
+    ...userFolders.flatMap((folder) => folder.projects),
+    ...projectFolders,
+  ];
   const orderedThreads = [
     ...pinnedThreads,
     ...userFolders.flatMap((folder) => [
       ...folder.projects.flatMap((project) => [...project.groupedThreads, ...project.threads]),
-      ...folder.groupedThreads,
       ...folder.threads,
     ]),
     ...(projectFolders?.flatMap((project) => [...project.groupedThreads, ...project.threads]) ??
-      EMPTY_THREADS),
-    ...(folderGroups === null ? activeThreads : threadGroupPlaces.alone),
+      activeThreads),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -838,8 +823,7 @@ function useSidebarThreads(input: {
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
     userFolders,
-    activeListThreads,
-    loneGroupThreads: threadGroupPlaces.alone,
+    listedProjects,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1717,8 +1701,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     projectFolders,
     userFolders,
-    activeListThreads,
-    loneGroupThreads,
+    listedProjects,
     toggleProjectFolder,
     showMoreInFolder,
     showLessInFolder,
@@ -1767,7 +1750,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     useSidebarOutlines({
       sections: [
         ["pinned", pinnedThreads],
-        ["active", activeListThreads],
+        ...(listedProjects?.map(
+          (project) => ["active", project.groupedThreads, project.group.projectKey] as const,
+        ) ?? [["active", activeThreads] as const]),
         ["working", workingShelfExpanded ? visibleWorkingThreads : []],
         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
@@ -2325,24 +2310,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const cancelThreadDrag = () => {
     dragSensorRef.current?.cancel();
   };
-  // A dragged heading carries the listed threads of its group. The callbacks below read refs
-  // only: a render value here would stop the compiler from caching them.
-  const groupDragThreads = (key: string) => {
-    const groupId = outlineGroupId(key);
-    const section = outlineSection(key);
-    // A group can list in two sections, and its filed threads list in their folders. The heading
-    // carries the rows under it only.
-    const folders =
-      section === "active" && getClientSettings().boringSidebarEnabled ? readSidebarFolders() : [];
-    return groupId === undefined
-      ? []
-      : [...threadByKeyRef.current.values()].filter(
-          (thread) =>
-            thread.group?.id === groupId &&
-            sectionByThreadKeyRef.current.get(threadShellKey(thread)) === section &&
-            sidebarFolderOfThread(folders, threadShellKey(thread)) === undefined,
-        );
-  };
+  // A dragged heading carries the threads listed under it. The callbacks below read refs only: a
+  // render value here would stop the compiler from caching them.
+  const groupDragThreads = (key: string) =>
+    groupOutlinesRef.current.get(key)?.members ?? EMPTY_THREADS;
   const contextDragThreads = (): ReadonlyArray<ScopedThreadRef> => {
     const key = contextDragKeyRef.current;
     if (key === null) return [];
@@ -2499,6 +2470,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
+  const groupOutlinesRef = useRef(groupOutlines);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -2507,6 +2479,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
+    groupOutlinesRef.current = groupOutlines;
   });
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
@@ -2808,11 +2781,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const listedActive = new Set(activeListThreads);
+    const headed = new Set(listedProjects?.flatMap((project) => project.groupedThreads));
     const activeRows = rowsOf(
-      projectFolders
-        ? [...activeListThreads, ...activeThreads.filter((thread) => !listedActive.has(thread))]
-        : activeThreads,
+      [...headed, ...activeThreads.filter((thread) => !headed.has(thread))],
       "active",
     );
     items.push({ kind: "marker", marker: "active-placeholder" });
@@ -2869,7 +2840,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sidebarListItemsKey,
     [
       ...userFolders.flatMap((entry) => [
-        `${entry.folder.id}:${entry.folder.collapsed}:${entry.isEmpty}:${entry.canShowLess}:${[...entry.groupedThreads, ...entry.threads].map(threadShellKey).join(",")}`,
+        `${entry.folder.id}:${entry.folder.collapsed}:${entry.isEmpty}:${entry.canShowLess}:${entry.threads.map(threadShellKey).join(",")}`,
         ...entry.projects,
       ]),
       ...(projectFolders ?? []),
@@ -4654,8 +4625,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const pushGroupedThreads = (
                       grouped: readonly EnvironmentThreadShell[],
-                      place?: SidebarGroupPlace,
-                      parentRow?: string,
+                      place: SidebarGroupPlace,
+                      parentRow: string,
                     ) => {
                       for (const thread of grouped) {
                         const key = threadShellKey(thread);
@@ -4797,14 +4768,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const project of entry.projects) pushProject(project, folderRow);
-                          pushGroupedThreads(entry.groupedThreads, "folder", folderRow);
                           for (const thread of entry.threads)
                             items.push(renderThreadRow(thread, "active", folderRow, "loose"));
                           if (folder.collapsed) continue;
                           pushMoreRow(folder.id, folderRow, entry, true);
                         }
                         for (const entry of projectFolders) pushProject(entry);
-                        pushGroupedThreads(loneGroupThreads);
                         continue;
                       }
                       switch (item.marker) {

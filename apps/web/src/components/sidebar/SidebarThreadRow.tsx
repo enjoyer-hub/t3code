@@ -876,13 +876,12 @@ export function ThreadTopStatusLabel(props: {
   );
 }
 
-/** What a thread group lists in, when that is not the main list. */
-export type SidebarGroupPlace = "project" | "folder" | "folder-project";
+/** The project a thread group lists in: one in the main list, or one in the user's folder. */
+export type SidebarGroupPlace = "project" | "folder-project";
 
 // A margin, so a group's tint and connector line move in with it.
 export const SIDEBAR_GROUP_INDENT: Record<SidebarGroupPlace, string> = {
   project: "ms-2.5",
-  folder: "ms-4",
   "folder-project": "ms-5.5",
 };
 
@@ -1848,7 +1847,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
-    const underProject = props.groupPlace === "project" || props.groupPlace === "folder-project";
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
@@ -1974,7 +1972,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline && !underProject && shows("projectIcon") ? projectFavicon : null}
+            {outline && !props.groupPlace && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
             {title}
             {outline ? (
