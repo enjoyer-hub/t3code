@@ -1664,56 +1664,52 @@ describe("sidebar folders", () => {
     await expect.poll(listed).toBe(3);
   });
 
-  it("lists a thread group in the project or folder that holds all its threads", async () => {
-    // Release and beta interleave in the video project. Launch is in both projects.
+  it("lists each grouped thread in its own project, with a heading for two or more", async () => {
+    // Release and beta are in the video project only. Launch and split are in both projects.
     await using sidebar = await renderFolders([
       { group: "release", project: 1 },
       { group: "beta", project: 1 },
       { group: "release", project: 1 },
       { group: "launch", project: 0 },
       { group: "launch", project: 1 },
+      { group: "split", project: 0 },
+      { group: "split", project: 1 },
+      { group: "split", project: 0 },
+      { group: "split", project: 1 },
     ]);
     const { row, childrenOf, pick } = sidebar;
-    const rows = () =>
-      [...sidebar.screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]")].map(
-        (row) => row.dataset.sidebarRow,
-      );
+    const release = "group:active:release:local:/projects/video";
+    const splitInVideo = "group:active:split:local:/projects/video";
+    const splitInWebsite = "group:active:split:local:/projects/website";
     await expect
-      .poll(() => rows().slice(rows().indexOf(VIDEO)))
+      .poll(() => childrenOf(VIDEO))
       .toEqual([
-        VIDEO,
-        "group:active:release",
-        "local:release-0",
-        "local:release-2",
-        "group:active:beta",
-        "local:beta-1",
-        "local:thread-20",
-        "group:active:launch",
-        "local:launch-3",
+        release,
+        "group:active:beta:local:/projects/video",
+        splitInVideo,
         "local:launch-4",
-        "shelf:settled",
+        "local:thread-20",
       ]);
-    expect(childrenOf(VIDEO)).toEqual([
-      "group:active:release",
-      "group:active:beta",
-      "local:thread-20",
-    ]);
+    expect(childrenOf(release)).toEqual(["local:release-0", "local:release-2"]);
+    expect(childrenOf(splitInVideo)).toEqual(["local:split-6", "local:split-8"]);
+    expect(childrenOf(WEBSITE)[0]).toBe(splitInWebsite);
+    expect(childrenOf(WEBSITE)).toContain("local:launch-3");
+    expect(childrenOf(splitInWebsite)).toEqual(["local:split-5", "local:split-7"]);
 
-    // Launch joins the folder once both of its projects are there.
+    // Groups follow their projects into a folder.
     const folderRow = await sidebar.createFolder("Work");
     await pick(row(VIDEO)!, "Work");
     await expect.poll(() => childrenOf(folderRow)).toEqual([VIDEO]);
-    expect(row("group:active:launch")!.hasAttribute("data-sidebar-parent")).toBe(false);
-    await pick(row(WEBSITE)!, "Work");
-    await expect.poll(() => childrenOf(folderRow)).toEqual([VIDEO, WEBSITE, "group:active:launch"]);
+    expect(childrenOf(VIDEO)).toContain(splitInVideo);
 
     // Closing a project or the folder hides its groups and counts their threads.
     await userEvent.click(row(VIDEO)!);
-    await expect.poll(() => row("group:active:release")).toBeNull();
-    expect(row(VIDEO)!.textContent).toMatch(/video4$/);
+    await expect.poll(() => row(release)).toBeNull();
+    expect(row(VIDEO)!.textContent).toMatch(/video7$/);
+    expect(row(splitInWebsite)).not.toBeNull();
     await userEvent.click(sidebar.heading());
-    await expect.poll(() => row("group:active:launch")).toBeNull();
-    expect(sidebar.heading().textContent).toBe("Work16");
+    await expect.poll(() => row(VIDEO)).toBeNull();
+    expect(sidebar.heading().textContent).toBe("Work7");
   });
 });
 

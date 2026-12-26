@@ -5,11 +5,12 @@ import {
   fileInSidebarFolder,
   moveProjectInSidebarFolder,
   moveSidebarFolder,
-  placeSidebarThreadGroups,
   previewSidebarFolderThreads,
   removeSidebarFolder,
   restoreSidebarFolder,
   sortSidebarFolderProjects,
+  splitSidebarProjectThreads,
+  threadGroupsAcrossProjects,
 } from "./sidebarFolders.ts";
 
 const work = addSidebarFolder([], { id: "work", name: "Work" }, { projects: ["env:a", "env:b"] });
@@ -107,29 +108,29 @@ describe("sidebar folders", () => {
   });
 });
 
-describe("placeSidebarThreadGroups", () => {
-  // Projects a and b are in folder f, c is in g, d is in none, and x is not listed.
-  const folders: Record<string, string> = { a: "f", b: "f", c: "g" };
+describe("thread groups in projects", () => {
+  // Each entry is a thread: its project, then its group. A dot is no group. A "~" thread is loaded
+  // but not active, such as a settled one.
   it.each([
-    { projects: "aa", listed: "project a" },
-    { projects: "dd", listed: "project d" },
-    { projects: "aba", listed: "folder f" },
-    { projects: "aca", listed: "alone" },
-    { projects: "add", listed: "alone" },
-    { projects: "dada", listed: "alone" },
-    { projects: "aax", listed: "alone" },
-    { projects: "xaa", listed: "alone" },
-  ])("lists a group with threads in $projects: $listed", ({ projects, listed }) => {
-    const threads = [...projects].map((project) => ({ project, group: { id: "group" } }));
-    const { byProject, byFolder, alone } = placeSidebarThreadGroups(threads, ({ project }) => ({
-      project: project === "x" ? undefined : project,
-      folder: folders[project],
-    }));
-    expect([
-      ...[...byProject].map(([key, list]) => [`project ${key}`, list]),
-      ...[...byFolder].map(([key, list]) => [`folder ${key}`, list]),
-      ...(alone.length > 0 ? [["alone", alone]] : []),
-    ]).toEqual([[listed, threads]]);
+    { threads: "a1 a. a1", project: "a", grouped: "a1 a1", single: "a." },
+    { threads: "a1 a.", project: "a", grouped: "a1", single: "a." },
+    { threads: "a1 b1 a.", project: "a", grouped: "", single: "a1 a." },
+    { threads: "a1 b1 a1 a2", project: "a", grouped: "a1 a1 a2", single: "" },
+    { threads: "a1 b1 a1", project: "b", grouped: "", single: "b1" },
+    { threads: "a1 b1 a1 b1", project: "b", grouped: "b1 b1", single: "" },
+    { threads: "a1 ~b1", project: "a", grouped: "", single: "a1" },
+    { threads: "a1 ~a1", project: "a", grouped: "a1", single: "" },
+  ])("lists $project of $threads: $grouped | $single", ({ threads, project, grouped, single }) => {
+    const loaded = threads.split(" ").map((label) => {
+      const [at, group] = label.replace("~", "");
+      return { label, project: at!, group: group === "." ? null : { id: group! } };
+    });
+    const split = splitSidebarProjectThreads(
+      loaded.filter((thread) => thread.project === project && !thread.label.startsWith("~")),
+      threadGroupsAcrossProjects(loaded, (thread) => thread.project),
+    );
+    const labels = (list: typeof loaded) => list.map(({ label }) => label).join(" ");
+    expect([labels(split.grouped), labels(split.single)]).toEqual([grouped, single]);
   });
 });
 

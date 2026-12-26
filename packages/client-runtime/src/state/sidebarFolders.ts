@@ -200,44 +200,43 @@ export function sidebarFolderOfThread(
   return folders.find((folder) => folder.threads.includes(threadKey));
 }
 
-/**
- * Splits grouped threads by where their group lists: in the one project that holds all its threads,
- * else in the folder all their projects share, else on its own. A group never splits.
- */
-export function placeSidebarThreadGroups<
-  T extends { readonly group?: { readonly id: string } | null | undefined },
->(
+type Grouped = { readonly group?: { readonly id: string } | null | undefined };
+
+/** The ids of the groups with threads in more than one project. */
+export function threadGroupsAcrossProjects<T extends Grouped>(
   threads: readonly T[],
-  placeOf: (thread: T) => {
-    readonly project: string | undefined;
-    readonly folder: string | undefined;
-  },
-) {
-  const places = new Map<string, ReturnType<typeof placeOf>>();
+  projectOf: (thread: T) => string,
+): ReadonlySet<string> {
+  const projects = new Map<string, string>();
+  const across = new Set<string>();
   for (const thread of threads) {
     if (!thread.group) continue;
-    const place = placeOf(thread);
-    const shared = places.get(thread.group.id) ?? place;
-    places.set(thread.group.id, {
-      project: shared.project === place.project ? place.project : undefined,
-      folder: shared.folder === place.folder ? place.folder : undefined,
-    });
+    const project = projectOf(thread);
+    const first = projects.get(thread.group.id) ?? project;
+    projects.set(thread.group.id, first);
+    if (first !== project) across.add(thread.group.id);
   }
-  const byProject = new Map<string, T[]>();
-  const byFolder = new Map<string, T[]>();
-  const alone: T[] = [];
-  const add = (lists: Map<string, T[]>, key: string, thread: T) => {
-    const list = lists.get(key);
-    if (list) list.push(thread);
-    else lists.set(key, [thread]);
-  };
+  return across;
+}
+
+/**
+ * Splits one project's threads into those under a group heading and the rest. A thread that has the
+ * others of its group in other projects gets no heading: it would name work that is not listed here.
+ */
+export function splitSidebarProjectThreads<T extends Grouped>(
+  threads: readonly T[],
+  acrossProjects: ReadonlySet<string>,
+) {
+  const counts = new Map<string, number>();
+  for (const { group } of threads) if (group) counts.set(group.id, (counts.get(group.id) ?? 0) + 1);
+  const grouped: T[] = [];
+  const single: T[] = [];
   for (const thread of threads) {
-    const place = thread.group ? places.get(thread.group.id) : undefined;
-    if (place?.project !== undefined) add(byProject, place.project, thread);
-    else if (place?.folder !== undefined) add(byFolder, place.folder, thread);
-    else if (place) alone.push(thread);
+    const { group } = thread;
+    const headed = group && (counts.get(group.id)! > 1 || !acrossProjects.has(group.id));
+    (headed ? grouped : single).push(thread);
   }
-  return { byProject, byFolder, alone };
+  return { grouped, single };
 }
 
 const SIDEBAR_FOLDER_INITIAL_COUNT = 3;
